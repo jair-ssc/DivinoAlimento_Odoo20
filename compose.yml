@@ -1,0 +1,55 @@
+services:
+  db:
+    image: postgres:17.0
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-postgres}
+      POSTGRES_USER: ${POSTGRES_USER:-odoo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no Dokploy}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - odoo-db-data:/var/lib/postgresql/data/pgdata
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          pg_isready -U ${POSTGRES_USER:-odoo} -d ${POSTGRES_DB:-postgres}
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: divino-alimento/odoo:20.0
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      HOST: db
+      PORT: 5432
+      USER: ${POSTGRES_USER:-odoo}
+      PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no Dokploy}
+      ODOO_ADMIN_PASSWORD: ${ODOO_ADMIN_PASSWORD:?Defina ODOO_ADMIN_PASSWORD no Dokploy}
+      ODOO_DB_NAME: ${ODOO_DB_NAME:-divinoalimento}
+    ports:
+      - "8069"
+    volumes:
+      - odoo-web-data:/var/lib/odoo
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8069/web/health', timeout=5)" || exit 1
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+volumes:
+  odoo-db-data:
+    name: divinoalimento-odoo-db-data
+  odoo-web-data:
+    name: divinoalimento-odoo-web-data
