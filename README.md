@@ -1,36 +1,45 @@
-# Template Dokploy — Divino Alimento / Odoo 20.0
+# Divino Alimento para Odoo 20.0
 
-Este projeto sobe Odoo 20.0 e PostgreSQL 17.0 no mesmo Compose. O código dos módulos é copiado para a imagem em `/mnt/extra-addons`; o filestore e o banco usam volumes nomeados persistentes.
+Port completo do [DivinoAlimento_Mercados](https://github.com/AssociacaoAkarui/DivinoAlimento_Mercados)
+(Node.js/Sequelize, AGPL-3.0) para módulos Odoo 20.0. Licença: AGPL-3.
 
-## Configuração no Dokploy
+## Módulos
+| Módulo | Conteúdo |
+|---|---|
+| `divino_alimento` | Meta-módulo: instala todos os abaixo (`-i divino_alimento`) |
+| `divino_base` | Mercados (cesta/lote/venda direta), pontos de entrega, preço por mercado, produtos comercializáveis, submissão de produtos (aprovar/reprovar), dados de Pix/banco do parceiro, grupos de acesso |
+| `divino_ciclo` | Ciclos (oferta → composição → atribuição → finalizado), mercados do ciclo com períodos, ofertas dos fornecedores |
+| `divino_cesta` | Cestas, cestas do ciclo, composição de cestas a partir das ofertas (valida que não se compõe mais do que foi ofertado) |
+| `divino_pedido` | Pedidos de consumidores → **pedido de venda** (`sale.order`); ofertas → **pedido de compra** (`purchase.order`) |
+| `divino_financeiro` | Pagamentos por ciclo (fornecedores e consumidores), totais/saldo, movimentações e tipos |
+| `divino_portal` | Portal em `/my`: fornecedor oferta, consumidor pede, ambos veem pagamentos |
 
-1. Crie um projeto e um serviço do tipo Compose apontando para este diretório/repositório.
-2. Cadastre `POSTGRES_PASSWORD` e `ODOO_ADMIN_PASSWORD` como secrets/variáveis do ambiente. Use valores diferentes, longos e aleatórios.
-3. Opcionalmente ajuste `ODOO_DB_NAME`; o padrão é `divinoalimento`.
-4. Faça o primeiro deploy.
-5. No painel de domínio do Dokploy, associe `divinoalimento.smartsocialcontract.com` ao serviço `web`, porta interna `8069`, com HTTPS automático.
-6. Crie o banco `divinoalimento` na tela inicial do Odoo usando a senha de administrador definida em `ODOO_ADMIN_PASSWORD`.
-7. Em Apps, atualize a lista de aplicativos e instale `Divino Alimento Base` e depois `Divino Alimento Mercados`.
+## Perfis → grupos
+`admin`/`master` → *Divino Alimento: Administrador* · `adminmercado` → *Administrador de mercado*
+(implica vendas e compras) · `fornecedor` → *Fornecedor* · `consumidor` → *Consumidor*.
+Fornecedor/consumidor são usuários de **portal**; admin/adminmercado são usuários internos.
 
-O `proxy_mode` está habilitado porque o Odoo ficará atrás do proxy reverso do Dokploy. Não publique a porta do PostgreSQL. Não remova os volumes nomeados sem um backup.
+## Instalação
+Crie o banco e instale o app **Divino Alimento**, ou: `odoo -d BANCO -i divino_alimento`.
+Deploy no Dokploy: `compose.yml` + `Dockerfile` (volumes nomeados; defina `POSTGRES_PASSWORD`).
 
-## Atualização dos módulos
-
-Depois de alterar os addons e redeployar a imagem, atualize os módulos com uma execução controlada:
-
-```bash
-docker compose run --rm web odoo --config=/etc/odoo/odoo.conf \
-  -d divinoalimento -u divino_alimento_base,divino_alimento_mercados --stop-after-init
+## Migração dos dados do sistema antigo
+No servidor Odoo (container `web`), com os módulos já instalados:
 ```
-
-No Dokploy, prefira executar o comando equivalente pelo terminal do serviço ou por um job de deploy, depois reinicie o serviço `web`.
-
-## Backup mínimo antes de atualizações
-
-Faça dump do PostgreSQL e preserve o volume do filestore antes de instalar ou atualizar módulos:
-
-```bash
-docker compose exec -T db pg_dump -U "$POSTGRES_USER" -d "$ODOO_DB_NAME" > backup-divinoalimento.sql
-docker run --rm -v divinoalimento-odoo-web-data:/data -v "$PWD":/backup alpine \
-  tar czf /backup/filestore-divinoalimento.tgz -C /data .
+# 1) simulação (não grava nada)
+DIVINO_SRC_DSN="dbname=divino host=HOST user=USER password=SENHA" DIVINO_DRY_RUN=1 \
+  odoo shell -d BANCO < /opt/divino/migracao/migrar_divino.py
+# 2) migração real (idempotente: pode repetir sem duplicar)
+DIVINO_SRC_DSN="..." odoo shell -d BANCO < /opt/divino/migracao/migrar_divino.py
 ```
+Usuários migrados **não têm senha**: cada um usa "Redefinir senha" na tela de login.
+Dados inconsistentes viram avisos no relatório final, sem interromper a migração.
+Não migrados: sessões, `CicloProdutos`, tabelas sem dados úteis e as imagens das submissões
+(só existia o link).
+
+## Diferenças em relação ao original
+* Totais de oferta/pedido = **quantidade × valor unitário**. O `pagamento-service.js` original
+  somava só os valores unitários (sem multiplicar pela quantidade); aqui foi corrigido.
+* Pagamentos só podem ser gerados uma vez por ciclo finalizado.
+* A composição não pode usar mais de um produto do que foi ofertado (quantidade × nº de cestas).
+* Permissões: `ir.access.csv` (padrão do Odoo 20) no lugar de `ir.model.access` + regras.
